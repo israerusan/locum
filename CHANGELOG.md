@@ -12,6 +12,45 @@ The rules apply from 0.3.0 on.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-04
+
+The SAP GUI bridge was run against a real SAP GUI for the first time, and is no
+longer experimental.
+
+### Changed
+
+- **`locum.bridges.sap` is verified against a real SAP GUI and is public API.**
+  The new acceptance suite `tests/acceptance/test_sap_bridge_live.py` (9 tests,
+  read-only, opt-in with `LOCUM_ACCEPTANCE=1` and `LOCUM_ACCEPTANCE_SAP=1`)
+  passed on SAP GUI 7.70 against an SAP ECC production system. It drives every
+  wrapper through the real COM object graph: session listing on probe threads,
+  attach filters, transactions, the status bar, text fields, buttons, check
+  boxes, radio buttons, tabs, combo boxes, a table control, an ALV grid, a
+  popup, selectors, the policy gate, a dry run and the audit log. The bridge no
+  longer emits `ExperimentalWarning`, the README and the docs no longer say it
+  never ran against a real SAP GUI, and it follows the compatibility rules of
+  docs/API.md from this release on. What was verified is one system and one SAP
+  GUI release; run the suite on yours (docs/BRIDGES.md, "What is tested").
+
+### Fixed
+
+Both were found by that run; the fake COM object graph could not show them.
+
+- **SAP: `start_transaction()` from the menu no longer does nothing without a
+  word.** A session sent to its menu with
+  `start_transaction("SESSION_MANAGER")` rests on an intermediate screen, and
+  the next command only finishes loading the menu: the transaction did not
+  start, no message was shown, and the call returned normally. The bridge now
+  sees that the session is still on the menu with an empty status bar and
+  starts the transaction again. An error from the server (unknown transaction,
+  no authorization) is not repeated.
+- **SAP: `SapCheckBox.check()/uncheck()/set_selected()` and
+  `SapComboBox.set_key()` raise `ElementNotFound` on a control that is not
+  changeable**, as `SapTextField.set_text()` already did. SAP GUI ignores such
+  a write without an error, so the call used to return as if it had worked.
+  **Migration:** none needed unless you relied on the silent no-op; check
+  `.changeable` first.
+
 ## [0.6.0] - 2026-11-21
 
 A third polish pass, focused on performance, dependability and
@@ -1056,7 +1095,9 @@ Check it on your machine: `python -m locum.selftest` (opens its own Notepad tab,
 [0.1.2]: https://github.com/israerusan/locum/releases/tag/v0.1.2
 [0.1.1]: https://github.com/israerusan/locum/releases/tag/v0.1.1
 [0.1.0]: https://github.com/israerusan/locum/releases/tag/v0.1.0
-[Unreleased]: https://github.com/israerusan/locum/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/israerusan/locum/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/israerusan/locum/releases/tag/v0.7.0
+[0.6.0]: https://github.com/israerusan/locum/releases/tag/v0.6.0
 [0.5.0]: https://github.com/israerusan/locum/releases/tag/v0.5.0
 [0.4.4]: https://github.com/israerusan/locum/releases/tag/v0.4.4
 [0.4.3]: https://github.com/israerusan/locum/releases/tag/v0.4.3

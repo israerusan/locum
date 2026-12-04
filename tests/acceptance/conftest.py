@@ -3,7 +3,7 @@
 They drive real applications on the real desktop, so they never run by default:
 
 * ``LOCUM_ACCEPTANCE=1`` enables the Excel scenarios (Windows + Excel + pywin32);
-* ``LOCUM_ACCEPTANCE_SAP=1`` additionally enables the SAP GUI scenario (a logged-in
+* ``LOCUM_ACCEPTANCE_SAP=1`` additionally enables the SAP GUI scenarios (a logged-in
   SAP GUI with scripting enabled and at least one idle session on its home screen).
 
 Safety rules every scenario follows (see docs/TESTING.md):

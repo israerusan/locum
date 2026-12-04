@@ -103,9 +103,9 @@ LLM control. It is **not** a replacement for the UiPath platform as a whole.
   (`LOCUM_BACKEND=wayland` opts in). XWayland apps and X11 sessions are the
   tested path.
 * SAP GUI Scripting, Java Access Bridge and an image-only remote-session
-  helper (`locum.bridges`, since 0.3). The SAP bridge is experimental and has
-  been tested only against a fake COM API, never against a real SAP GUI. The
-  Java bridge is experimental too, but CI drives a real Swing window through
+  helper (`locum.bridges`, since 0.3). The SAP bridge is verified against a
+  real SAP GUI (7.70, SAP ECC) with a read-only acceptance suite, run by hand. The
+  Java bridge is experimental, but CI drives a real Swing window through
   the JDK's Access Bridge. The remote helper has not been run in a real
   Citrix session. Inside remote sessions everything is pixels: vision and OCR,
   confined to the session window.

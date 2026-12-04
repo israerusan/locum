@@ -238,7 +238,7 @@ pip install pytest pywin32 psutil
 $env:LOCUM_ACCEPTANCE = "1"
 python -m pytest tests/acceptance -m "acceptance and not sap" -rs     # Excel dialogs
 $env:LOCUM_ACCEPTANCE_SAP = "1"
-python -m pytest tests/acceptance -m sap -rs                          # SAP GUI export
+python -m pytest tests/acceptance -m sap -rs                          # SAP GUI: export + the SAP bridge
 ```
 
 | Scenario | What it proves |
@@ -247,6 +247,7 @@ python -m pytest tests/acceptance -m sap -rs                          # SAP GUI 
 | `test_overwrite_prompt_yes` | *A file named ... already exists. Replace it?* on `SaveAs` is answered *Yes*; the new content is on disk. |
 | `test_save_as_dialog_exact_file_name` | The common *Save As* dialog's file name is entered with `set_text(native=True, verify="exact")` (`last_verification.verified`) and *Save* invoked; Excel receives exactly that path. |
 | `test_se16n_export_to_local_file` | An idle SAP GUI session on its home screen runs SE16N on `T001`, exports it as a local unconverted file (ALV `&PC`, so no Excel opens), and locum answers any *SAP GUI Security* prompt with *Allow*; the file has a header and rows; the session is sent back to its home screen. |
+| `test_sap_bridge_live.py` (9 tests) | `locum.bridges.sap` on a real SAP GUI, read-only: sessions and attach filters, `start_transaction` (also from the menu state that swallows a start), status-bar errors as `SapError`, text fields, buttons, virtual keys, check boxes, radio buttons, tabs and combo boxes (FBL3N selection screen, SU3 without saving), the SE16N table control (read, write, scroll) and its ALV grid on `T001`, a popup, selectors, and the policy gate with a dry run and the audit log. Tests for a transaction you are not authorized for skip. |
 
 Safety rules the scenarios follow:
 

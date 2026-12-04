@@ -759,7 +759,7 @@ locum.compat.pyautogui.useImageNotFoundException def(value: 'Optional[bool]' = N
 locum.compat.pyautogui.vscroll def(clicks: 'float', x: 'Any' = None, y: 'Any' = None, logScreenshot: 'Any' = None, _pause: 'bool' = True) -> 'None'
 locum.compat.pyautogui.write def(message: 'Union[str, Sequence[str]]', interval: 'float' = 0.0, logScreenshot: 'Any' = None, _pause: 'bool' = True) -> 'None'
 
-# locum.bridges.sap (experimental: no compatibility promise)
+# locum.bridges.sap
 locum.bridges.sap.SCRIPTING_HINT str
 locum.bridges.sap.SapButton class(com: 'Any', session: 'SapSession') -> 'None'
     .press(self) -> "'SapButton'"

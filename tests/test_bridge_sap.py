@@ -481,6 +481,35 @@ def test_start_transaction_falls_back_to_ok_code(engine):
     assert sess.okcd.Text == "/nSE16N" and sess.wnd0.calls == [("sendVKey", 0)]
 
 
+def test_start_transaction_repeats_a_start_the_menu_swallowed(engine):
+    # Real SAP GUI: after StartTransaction("SESSION_MANAGER") the first start only loads the menu.
+    s = _session(engine)
+    sess = raw(engine)
+    sess.Info.Transaction = "SESSION_MANAGER"
+    calls: List[str] = []
+
+    def swallow_first(tcode):
+        calls.append(tcode)
+        if len(calls) > 1:
+            sess.Info.Transaction = tcode
+
+    sess.StartTransaction = swallow_first  # type: ignore[assignment]
+    s.start_transaction("FBL3N")
+    assert calls == ["FBL3N", "FBL3N"] and s.transaction == "FBL3N"
+
+    # An answer from the server (unknown transaction) is not repeated.
+    calls.clear()
+    sess.Info.Transaction = "SESSION_MANAGER"
+
+    def refuse(tcode):
+        calls.append(tcode)
+        sess.sbar.MessageType = "E"
+
+    sess.StartTransaction = refuse  # type: ignore[assignment]
+    s.start_transaction("ZZNOPE")
+    assert calls == ["ZZNOPE"]
+
+
 def test_actions_wait_until_not_busy(engine):
     s = _session(engine)
     raw(engine).busy_polls = 3
@@ -693,12 +722,23 @@ def test_failsafe_abort_stops_actions(engine):
     assert raw(engine).post.calls == []
 
 
-def test_the_bridge_warns_that_it_is_experimental(engine):
+def test_the_bridge_is_not_experimental_any_more(engine):
+    # Verified against a real SAP GUI (tests/acceptance/test_sap_bridge_live.py): no warning.
     import warnings
 
-    from locum.errors import ExperimentalWarning
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _session(engine)
 
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        sap.attach(system="PRD")
-    assert any(issubclass(w.category, ExperimentalWarning) and "real SAP GUI" in str(w.message) for w in caught)
+
+def test_check_box_and_combo_box_refuse_a_control_that_is_not_changeable(engine):
+    # Real SAP GUI ignores such a write without an error; the value would silently stay.
+    s = _session(engine)
+    raw(engine).chk.Changeable = False
+    raw(engine).combo.Changeable = False
+    with pytest.raises(ElementNotFound, match="check box .* is not changeable"):
+        s.find("wnd[0]/usr/chkTEST").check()
+    s.find("wnd[0]/usr/chkTEST").uncheck()  # already unchecked: nothing to write, no error
+    with pytest.raises(ElementNotFound, match="combo box .* is not changeable"):
+        s.find("wnd[0]/usr/cmbLANG").set_key("DE")
+    assert raw(engine).chk.Selected is False and raw(engine).combo.Key == "EN"

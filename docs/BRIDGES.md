@@ -175,6 +175,17 @@ be a person's unsaved work. Narrow the filters with `connection=` and
 * Text setters (`SapTextField.set_text`, `.text =`, `SapGridView.write`) accept a
   `Secret` (`locum.rpa.credentials`): it is revealed for the write only and masked
   in audit events, on any field.
+* A control that is not changeable (display mode, a protected field) ignores a
+  write **without an error** in SAP GUI. The bridge checks `Changeable` first:
+  text fields, check boxes and combo boxes raise `ElementNotFound` instead.
+* Go back to the menu with the `/n` command
+  (`s.find("wnd[0]/tbar[0]/okcd").text = "/n"`, then `s.send_vkey(0)`), not with
+  `start_transaction("SESSION_MANAGER")`. Started as a transaction, the menu
+  rests on an intermediate screen, and the next command only finishes loading
+  it: the transaction you asked for is not started and no message is shown.
+  `start_transaction()` notices that (the session is still on the menu and the
+  status bar is empty) and starts the transaction again. Other commands sent in
+  that state are not repeated.
 * Downloads and uploads trigger SAP GUI's own *SAP GUI Security* prompt. It is a
   normal Windows dialog, so answer it with the desktop side of locum (the
   acceptance scenario does), or set the security rules in SAP GUI Options.
@@ -320,8 +331,9 @@ Against the real thing:
 | Bridge | Real-system test | Status |
 | --- | --- | --- |
 | `locum.bridges.java` | CI job `windows-java-bridge` on every push: a Temurin JDK with the Access Bridge enabled, a Swing window (`tests/helpers/JabProbe.java`), and `tests/test_real_java_bridge.py` (tree, selectors, `set_text` read-back, AccessibleAction and mouse clicks, checkbox state, reference release, `JTable`/`JList`/`JTree` items with a flat reference count) | **experimental**: verified on one small Swing window, not on a business application |
-| `locum.bridges.sap` | none. The on-demand acceptance job needs a self-hosted runner with SAP GUI and has never run; its SAP scenario does not use this module yet | **experimental, unverified**: emits `ExperimentalWarning` |
+| `locum.bridges.sap` | `tests/acceptance/test_sap_bridge_live.py`, run by hand on a PC with a logged-on SAP GUI (hosted CI has none). It passed on SAP GUI 7.70 against an SAP ECC production system, read-only: session listing on probe threads, attach filters, `start_transaction`, status-bar errors, text fields, buttons, virtual keys, check boxes, radio buttons, tabs, combo boxes, a table control with a scroll and a write read back, an ALV grid (`rows`, cells, current cell, row selection, double click), a popup found and closed, selectors and the tree, the policy gate, a dry run and the audit log | **verified** on that one system and release; other SAP GUI releases, S/4HANA screens and SAP GUI themes are not covered |
 | `locum.bridges.remote` | none against Citrix/RDP; it is template matching and OCR over a window, the same code paths as the rest of locum's vision | tested on the mock desktop |
 
-Do not use `locum.bridges.sap` in production until you have run it against
-your own SAP GUI test system.
+Run the SAP acceptance suite on your own system before you rely on the bridge
+there (docs/TESTING.md, "Acceptance scenarios"). It only reads: SE16N on `T001`,
+the FBL3N selection screen and SU3 without saving.

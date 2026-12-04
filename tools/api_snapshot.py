@@ -46,7 +46,7 @@ OPTIONAL_MODULES = [
 
 #: Experimental modules (docs/API.md, "Experimental"): snapshotted so a change still shows up
 #: in review, under a marked header, but they carry no compatibility promise.
-EXPERIMENTAL_MODULES = {"locum.bridges.sap", "locum.bridges.java"}
+EXPERIMENTAL_MODULES = {"locum.bridges.java"}
 
 SNAPSHOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "data", "public_api.txt")
 _ADDR = re.compile(r" at 0x[0-9A-Fa-f]+")

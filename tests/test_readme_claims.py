@@ -28,7 +28,7 @@ def test_headline_does_not_claim_equal_support_on_all_platforms():
 
 def test_limitations_section_states_the_known_gaps():
     section = README.split("## Limitations and known gaps", 1)[1].split("\n## ", 1)[0]
-    for claim in ("pin the exact version", "never run on a real compositor", "never run against a real SAP GUI",
+    for claim in ("pin the exact version", "never run on a real compositor", "verified on one real system (SAP GUI 7.70, SAP ECC)",
                   "image matching and OCR only", "No orchestrator", "refuses network shares",
                   "Anything else is typed unverified", "`(NOT verified)` with the reason", "heavy AI assistance"):
         assert claim in section, claim
@@ -55,6 +55,7 @@ def test_typing_reliability_is_not_overstated():
 
 
 def test_bridges_say_what_has_and_has_not_run_against_the_real_system():
-    assert re.search(r"SAP GUI.*experimental, never run against a real SAP GUI", HEAD)
+    assert re.search(r"SAP GUI.*\*\*verified against a real SAP GUI\*\*.*test_sap_bridge_live\.py", HEAD)
+    assert "never run against a real SAP GUI" not in README
     assert re.search(r"Java Swing/AWT.*\*\*blocking\*\* CI job driving a real Swing window", HEAD)
     assert re.search(r"Wayland.*opt-in only", HEAD)

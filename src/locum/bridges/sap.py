@@ -64,7 +64,6 @@ from ..errors import (
     ElementNotFound,
     LocumError,
     NotSupported,
-    warn_experimental,
 )
 from ..types import Rect
 from ..wait import wait_until
@@ -302,7 +301,6 @@ class SapGui:
                  desktop: Any = None, default_timeout: float = 30.0, poll_interval: float = 0.1,
                  sleep: Callable[[float], Any] = time.sleep, clock: Callable[[], float] = time.monotonic,
                  probe_timeout: Optional[float] = PROBE_TIMEOUT) -> None:
-        warn_experimental("locum.bridges.sap", "a real SAP GUI")
         self.com = engine_obj if engine_obj is not None else engine()
         self.desktop, self.gate = ActionGate.resolve(desktop, policy, confirm, audit, bridge="sap")
         self.default_timeout = float(default_timeout)
@@ -483,6 +481,9 @@ def sessions(probe_timeout: Optional[float] = PROBE_TIMEOUT) -> List[SapSessionI
 
 
 # ---------------------------------------------------------------------- the session
+#: Transactions of the SAP menu (the home screen).
+_HOME_TCODES = frozenset({"SESSION_MANAGER", "SMEN", "S000"})
+
 #: ``btn[11]``, ``tbar[0]``, ``txtX[2,3]``: positional names that identify nothing to a human.
 _POSITIONAL = re.compile(r"^\w*\[\d+(?:,\d+)?\]$")
 
@@ -716,6 +717,23 @@ class SapSession:
             except Exception:  # noqa: BLE001 - older releases: type it into the command field
                 self._find_raw("wnd[0]/tbar[0]/okcd").Text = f"/n{code}"
                 self._find_raw("wnd[0]").sendVKey(0)
+                return
+            if code.upper() in _HOME_TCODES:
+                return
+            # Seen on a real system (ECC, SAP GUI 7.70): a session sent to its menu with
+            # StartTransaction("SESSION_MANAGER") rests on an intermediate screen whose first
+            # command only finishes loading the menu. The start is swallowed without a message
+            # and the session is still on the menu. Starting the transaction again works.
+            self.wait_ready()
+            info = _get(self.com, "Info")
+            if str(_get(info, "Transaction", "") or "").upper() not in _HOME_TCODES:
+                return
+            try:
+                if str(_get(self._find_raw("wnd[0]/sbar"), "MessageType", "") or "").strip():
+                    return  # the server answered (unknown transaction, no authorization)
+            except ElementNotFound:
+                return
+            self.com.StartTransaction(code)
 
         self._run("sap_start_transaction", {"tcode": code}, ctx, f"start transaction {code}", go)
         return self.statusbar
@@ -930,6 +948,8 @@ class SapComboBox(SapComponent):
         keys = [k for k, _ in self.entries]
         if keys and str(key) not in keys:
             raise ValueError(f"{key!r} is not an entry of SAP combo box {self.id!r}; keys: {', '.join(keys)}")
+        if not self.changeable:
+            raise ElementNotFound(f"SAP combo box {self.id!r} is not changeable (display mode or protected)")
 
         def write() -> None:
             self.com.Key = str(key)
@@ -952,6 +972,8 @@ class SapCheckBox(SapComponent):
     def set_selected(self, value: bool) -> "SapCheckBox":
         if self.selected == bool(value):
             return self
+        if not self.changeable:  # SAP GUI ignores the write without an error
+            raise ElementNotFound(f"SAP check box {self.id!r} is not changeable (display mode or protected)")
 
         def write() -> None:
             self.com.Selected = bool(value)

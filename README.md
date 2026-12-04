@@ -16,7 +16,7 @@ on Hyprland). Changes are in
 | Linux (X11 / XWayland) | XTEST + **AT-SPI** | unit tests plus X11 tests under Xvfb; **blocking** self-test on Xvfb + openbox with a real D-Bus/AT-SPI registry and a GTK editor (not a full desktop session) |
 | Linux (Wayland) | xdg-desktop-portal + **AT-SPI** | unit tests against a fake D-Bus portal; screenshots, AT-SPI tree and native element actions checked by hand on Hyprland 0.56 (its portal has no RemoteDesktop, so no input there). **Experimental: input never run on a real compositor**; opt-in only (`LOCUM_BACKEND=wayland`) |
 | Java Swing/AWT (`locum.bridges.java`) | Java Access Bridge | **blocking** CI job driving a real Swing window through a Temurin JDK; **experimental** (one test window, no business application) |
-| SAP GUI (`locum.bridges.sap`) | SAP GUI Scripting (COM) | unit tests against a fake COM object graph only: **experimental, never run against a real SAP GUI** |
+| SAP GUI (`locum.bridges.sap`) | SAP GUI Scripting (COM) | unit tests against a fake COM object graph; **verified against a real SAP GUI** (7.70, an SAP ECC production system) with the read-only acceptance suite `tests/acceptance/test_sap_bridge_live.py`, run by hand (CI has no SAP) |
 | Citrix / RDP / Horizon (`locum.bridges.remote`) | pixels: image matching + OCR in the session window | unit tests only; no accessibility tree, so no selectors, and no real remote session in CI |
 
 * **Selectors, not coordinates.** `d.click('button "Save"')` finds the element
@@ -179,11 +179,11 @@ when the window is covered or off-screen, and grabs the screen otherwise.
 ### SAP GUI, Java and Citrix
 
 UI Automation can't see inside SAP GUI, Swing apps or remote sessions, so
-locum ships bridges ([docs/BRIDGES.md](docs/BRIDGES.md)). All three are
-**experimental**. The Java bridge drives a real Swing window through a real JVM
-in CI on every push, but no business application. The SAP bridge has only ever
-run against a fake of the COM API, never a real SAP GUI. The remote bridge is
-pixels and OCR only.
+locum ships bridges ([docs/BRIDGES.md](docs/BRIDGES.md)). The SAP bridge is
+verified against a real SAP GUI: its acceptance suite drives every wrapper on a
+live SAP ECC system, read-only. The Java bridge is **experimental**: it drives a
+real Swing window through a real JVM in CI on every push, but no business
+application. The remote bridge is pixels and OCR only.
 
 <!-- norun -->
 ```python
@@ -502,9 +502,9 @@ Read this before you depend on locum.
   real X11 and accessibility, but not a full GNOME/KDE session. Wayland is
   opt-in (`LOCUM_BACKEND=wayland`); its capture and AT-SPI were checked by hand
   on Hyprland, but its input has never run on a real compositor. SAP
-  has never run against a real SAP GUI. Java runs a real Swing test window,
+  is verified on one real system (SAP GUI 7.70, SAP ECC), not in CI. Java runs a real Swing test window,
   not a business app. Citrix/RDP is image matching and OCR only. Treat
-  everything outside Windows, macOS and X11 as unproven until you have tested
+  everything outside Windows, macOS, X11 and SAP GUI as unproven until you have tested
   it on your own system.
 * **No orchestrator.** There is no multi-machine queue, central scheduler,
   visual designer or credential server. `WorkQueue` is a local file that
