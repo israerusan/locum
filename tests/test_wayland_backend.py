@@ -19,6 +19,7 @@ import collections
 import json
 import os
 import sys
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
@@ -102,7 +103,7 @@ class FakeBus(PortalBus):
                  devices: int = 3, streams: Optional[List[Tuple[int, Dict[str, Any]]]] = None,
                  restore_token: Optional[str] = "token-2", screenshot_path: Optional[str] = None,
                  responses: Optional[Dict[str, int]] = None, silent: Tuple[str, ...] = (),
-                 old_portal: bool = False, mutter: Any = None) -> None:
+                 old_portal: bool = False, mutter: Any = None, checks_positions: bool = True) -> None:
         self.unique_name = UNIQUE
         self.versions = {P.REMOTE_DESKTOP: 2, P.SCREEN_CAST: 4, P.SCREENSHOT: 2} if versions is None else versions
         self.available = available
@@ -117,6 +118,9 @@ class FakeBus(PortalBus):
         # None: not GNOME (no org.gnome.Mutter.DisplayConfig on the bus); "denied": mutter
         # refuses GetCurrentState; else (layout_mode, [(x, y, scale), ...]) of its logical monitors.
         self.mutter = mutter
+        # xdg-desktop-portal 1.20+ rejects an absolute position outside the stream's size.
+        self.checks_positions = checks_positions
+        self.unresponsive = False  # True: property reads time out (a permission prompt is open)
         self.calls: List[Tuple[str, str, str, str, Tuple[Any, ...]]] = []
         self.events: List[Tuple[Any, ...]] = []
         self.watches: List[FakeWatch] = []
@@ -142,6 +146,8 @@ class FakeBus(PortalBus):
         self.calls.append((path, interface, member, signature, body))
         self.events.append(("call", member))
         if interface == P.PROPERTIES and member == "Get":
+            if self.unresponsive:
+                raise BackendError(f"D-Bus call {interface}.{member} timed out")
             iface, prop = body
             if prop == "version":
                 v = self.versions.get(iface, 0)
@@ -164,6 +170,12 @@ class FakeBus(PortalBus):
             return self._async(interface, member, body)
         if member.startswith("Notify") and body[0] != self.session_handle():
             raise P.PortalError("org.freedesktop.portal.Error.NotFound: no such session")
+        if member == "NotifyPointerMotionAbsolute" and self.checks_positions:
+            node, sx, sy = body[2:]
+            size = dict((n, P.unwrap_vardict(props)) for n, props in self.streams)[node].get("size")
+            if size is not None and not (0 <= sx < size[0] and 0 <= sy < size[1]):
+                raise P.PortalError("org.freedesktop.DBus.Error.Failed: Invalid position",
+                                    "org.freedesktop.DBus.Error.Failed")
         return ()
 
     # --------------------------------------------------------------- helpers
@@ -202,18 +214,24 @@ class FakeBus(PortalBus):
         return (path,)
 
     def landed(self) -> List[Tuple[float, float]]:
-        """Where each NotifyPointerMotionAbsolute put the pointer, the way the compositor
-        maps it: mutter with scaled stage views reads stream coordinates in physical pixels
-        (``layout.x + stream_x / scale``); other portals take them as logical offsets."""
+        """Where each NotifyPointerMotionAbsolute (and the relative NotifyPointerMotion that
+        may complete it) put the pointer, the way the compositor maps it: mutter with scaled
+        stage views divides stream coordinates by the scale (``layout.x + stream_x / scale``)
+        and applies relative motion 1:1; other portals take stream coordinates as given."""
         rects = {node: P.unwrap_vardict(props) for node, props in self.streams}
         scales: Dict[Tuple[int, int], float] = {}
         if self.mutter not in (None, "denied") and self.mutter[0] == MUTTER_LAYOUT_LOGICAL:
             scales = {(x, y): sc for x, y, sc in self.mutter[1]}
-        out = []
-        for node, sx, sy in self.notify_calls("NotifyPointerMotionAbsolute"):
-            x, y = rects[node].get("position", (0, 0))
-            scale = scales.get((x, y), 1.0)
-            out.append((x + sx / scale, y + sy / scale))
+        out: List[Tuple[float, float]] = []
+        for c in self.calls:
+            if c[2] == "NotifyPointerMotionAbsolute":
+                node, sx, sy = c[4][2:]
+                x, y = rects[node].get("position", (0, 0))
+                scale = scales.get((x, y), 1.0)
+                out.append((x + sx / scale, y + sy / scale))
+            elif c[2] == "NotifyPointerMotion":
+                dx, dy = c[4][2:]
+                out[-1] = (out[-1][0] + dx, out[-1][1] + dy)
         return out
 
     def notify_calls(self, member: Optional[str] = None) -> List[Tuple[Any, ...]]:
@@ -665,11 +683,32 @@ def test_scaled_mutter_streams_get_physical_offsets():
     # reports logical sizes, mutter reads stream coordinates as layout.x + stream_x / scale.
     bus = FakeBus(streams=TWO_STREAMS, mutter=(MUTTER_LAYOUT_LOGICAL, [(0, 0, 2.0), (1920, 0, 1.0)]))
     be, _ = make(bus=bus)
-    be.mouse_move(1000, 500)
+    be.mouse_move(400, 300)
+    assert bus.notify_calls("NotifyPointerMotionAbsolute")[-1] == (42, 800.0, 600.0)
+    assert bus.landed()[-1] == (400.0, 300.0)
     be.mouse_move(2000, 10)
-    assert bus.notify_calls("NotifyPointerMotionAbsolute") == [(42, 2000.0, 1000.0), (43, 80.0, 10.0)]
-    assert bus.landed() == [(1000.0, 500.0), (2000.0, 10.0)]
+    assert bus.notify_calls("NotifyPointerMotionAbsolute")[-1] == (43, 80.0, 10.0)
+    assert bus.landed()[-1] == (2000.0, 10.0)
     assert be.mouse_position() == Point(2000, 10)
+
+
+def test_the_far_part_of_a_scaled_mutter_monitor_is_reached_with_a_relative_move():
+    # Found on GNOME 51 with xdg-desktop-portal 1.22: the portal rejects a stream position
+    # outside the stream's logical size ("Invalid position"), and mutter divides the
+    # position by the scale, so an absolute move only reaches the top-left 1/scale of each
+    # axis. The rest: an absolute move to the nearest reachable point, then a relative one.
+    st = [(42, {"position": ("(ii)", (0, 0)), "size": ("(ii)", (1280, 800))})]
+    bus = FakeBus(streams=st, mutter=(MUTTER_LAYOUT_LOGICAL, [(0, 0, 2.0)]))
+    be, _ = make(bus=bus)
+    for x, y in ((100, 100), (639, 399), (640, 400), (1000, 100), (100, 700), (1279, 799)):
+        be.mouse_move(x, y)
+        assert bus.landed()[-1] == (float(x), float(y))
+        assert be.mouse_position() == Point(x, y)
+    assert bus.notify_calls("NotifyPointerMotionAbsolute") == [
+        (42, 200.0, 200.0), (42, 1278.0, 798.0), (42, 1278.0, 798.0), (42, 1278.0, 200.0), (42, 200.0, 798.0),
+        (42, 1278.0, 798.0)]
+    assert bus.notify_calls("NotifyPointerMotion") == [(1.0, 1.0), (361.0, 0.0), (0.0, 301.0), (640.0, 400.0)]
+    assert {c[3] for c in bus.calls if c[2] == "NotifyPointerMotion"} == {"oa{sv}dd"}
 
 
 def test_fractional_and_physical_mutter_layouts():
@@ -679,20 +718,90 @@ def test_fractional_and_physical_mutter_layouts():
     be.mouse_move(640, 360)
     assert bus.notify_calls("NotifyPointerMotionAbsolute") == [(42, 960.0, 540.0)]
     assert bus.landed() == [(640.0, 360.0)]
+    be.mouse_move(1200, 700)  # 1800 x 1050 in stream coordinates: outside the 1280 x 720 the portal accepts
+    assert bus.notify_calls("NotifyPointerMotionAbsolute")[-1] == (42, 1278.0, 718.5)
+    assert bus.notify_calls("NotifyPointerMotion") == [(348.0, 221.0)]
+    assert bus.landed()[-1] == (1200.0, 700.0)
     # "physical" layout mode (no scaled stage views): coordinates are taken as given
     bus = FakeBus(mutter=(2, [(0, 0, 2.0)]))
     be, _ = make(bus=bus)
     be.mouse_move(100, 50)
     assert bus.notify_calls("NotifyPointerMotionAbsolute") == [(42, 100.0, 50.0)]
+    assert bus.notify_calls("NotifyPointerMotion") == []
+
+
+def test_a_move_to_another_gnome_monitor_goes_through_the_monitor_centres():
+    # Found on GNOME 51: mutter stops an absolute move at GNOME Shell's pointer barriers like
+    # a mouse. The top bar has one where it meets the next monitor, so (640, 9) -> (2500, 9)
+    # ended at x = 1920. Via the centres, the path crosses the edge away from the bar.
+    bus = FakeBus(streams=TWO_STREAMS, mutter=(MUTTER_LAYOUT_LOGICAL, [(0, 0, 1.0), (1920, 0, 1.0)]))
+    be, _ = make(bus=bus)
+    be.mouse_move(640, 9)  # where the pointer was is unknown: through the target's centre
+    assert bus.landed() == [(960.0, 540.0), (640.0, 9.0)]
+    be.mouse_move(700, 9)  # same monitor: direct
+    assert bus.landed()[2:] == [(700.0, 9.0)]
+    be.mouse_move(2500, 9)
+    assert bus.landed()[3:] == [(960.0, 540.0), (2560.0, 512.0), (2500.0, 9.0)]
+    assert be.mouse_position() == Point(2500, 9)
+
+
+def test_no_detour_on_one_monitor_or_on_another_compositor():
+    bus = FakeBus(mutter=(MUTTER_LAYOUT_LOGICAL, [(0, 0, 1.0)]))  # GNOME, one monitor
+    be, _ = make(bus=bus)
+    be.mouse_move(640, 9)
+    assert bus.landed() == [(640.0, 9.0)]
+    bus = FakeBus(streams=TWO_STREAMS)  # two monitors, not GNOME (KDE)
+    be, _ = make(bus=bus)
+    be.mouse_move(640, 9)
+    be.mouse_move(2500, 9)
+    assert bus.landed() == [(640.0, 9.0), (2500.0, 9.0)]
+
+
+def test_a_pointer_event_waits_for_the_last_key_event_to_settle():
+    # Found on GNOME 51: a button pressed less than 5 ms after Shift reached the application
+    # before Shift, so shift+click was a plain click.
+    from locum.backends.wayland.backend import KEY_SETTLE
+
+    be, bus = make()
+    be.mouse_move(10, 10)
+    be.key_down("shift")
+    t0 = time.monotonic()
+    be.mouse_down()
+    assert time.monotonic() - t0 >= KEY_SETTLE * 0.8
+    t0 = time.monotonic()
+    be.mouse_up()  # no key event in between: no wait
+    be.mouse_move(20, 20)
+    assert time.monotonic() - t0 < KEY_SETTLE
+    be.key_up("shift")
+    assert [c[2] for c in bus.calls if c[2].startswith("Notify")][-5:] == [
+        "NotifyKeyboardKeysym", "NotifyPointerButton", "NotifyPointerButton", "NotifyPointerMotionAbsolute",
+        "NotifyKeyboardKeysym"]
+
+
+def test_a_portal_that_does_not_answer_is_not_a_portal_without_the_interface():
+    # Found on GNOME 51: while GNOME Shell's "Allow Apps to Take Screenshots?" prompt is
+    # open, xdg-desktop-portal answers nothing. The timeout was read as "no RemoteDesktop
+    # interface" and remembered for the life of the backend.
+    be, bus = make()
+    bus.unresponsive = True
+    assert be.capabilities == frozenset()  # unknown: nothing is promised, nothing raised
+    with pytest.raises(BackendError, match="did not answer") as exc:
+        be.start_session()
+    assert not isinstance(exc.value, NotSupported)
+    with pytest.raises(BackendError, match="did not answer"):
+        be.screenshot()
+    bus.unresponsive = False  # the prompt was answered: nothing wrong was remembered
+    assert CAP_KEYBOARD in be.capabilities
+    assert be.start_session()
 
 
 def test_unreadable_mutter_scale_comes_from_one_screenshot(tmp_path):
     path = _png(tmp_path, (3840, 2160))  # a 2x monitor; the stream says 1920x1080 logical
     bus = FakeBus(mutter="denied", screenshot_path=path)
     be, _ = make(bus=bus)
-    be.mouse_move(1000, 500)
+    be.mouse_move(900, 500)
     be.mouse_move(10, 10)
-    assert bus.notify_calls("NotifyPointerMotionAbsolute") == [(42, 2000.0, 1000.0), (42, 20.0, 20.0)]
+    assert bus.notify_calls("NotifyPointerMotionAbsolute") == [(42, 1800.0, 1000.0), (42, 20.0, 20.0)]
     assert bus.members().count("Screenshot") == 1  # once per session
     assert not os.path.exists(path)
 
@@ -850,7 +959,7 @@ def test_capabilities_before_the_session_show_no_dialog():
     assert CAP_WINDOWS not in caps  # windows cannot be activated or moved
     assert "CreateSession" not in bus.members()
     notes = be.limitations()
-    assert any("not yet validated" in n for n in notes)
+    assert any("never selected automatically" in n for n in notes)
     assert any("not started" in n for n in notes)
     stop = next(n for n in notes if "emergency stop" in n)
     assert "no reliable emergency stop" in stop and "XWayland" in stop and "Ctrl+C" in stop
@@ -1100,7 +1209,7 @@ def test_unknown_foreground_refuses_keys():
     ("darwin", {}, True, "macos"),
     ("linux", {"XDG_SESSION_TYPE": "x11", "DISPLAY": ":0"}, True, "x11"),
     ("linux", {"DISPLAY": ":0"}, True, "x11"),
-    # experimental: never chosen automatically, only with LOCUM_BACKEND=wayland
+    # opt-in: never chosen automatically, only with LOCUM_BACKEND=wayland
     ("linux", {"XDG_SESSION_TYPE": "wayland", "DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}, True, "x11"),
     ("linux", {"XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-0"}, True, "x11"),
     ("linux", {"XDG_SESSION_TYPE": "wayland", "DISPLAY": ":0"}, False, "x11"),
@@ -1329,12 +1438,14 @@ def test_real_portal_session():  # pragma: no cover - needs a real session
         be.close()
 
 
-def test_the_backend_warns_that_it_is_experimental():
+def test_the_backend_is_no_longer_experimental():
+    # Graduated after tests/acceptance/test_wayland_live.py passed on GNOME and KDE.
     import warnings
 
     from locum.errors import ExperimentalWarning
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        make()
-    assert any(issubclass(w.category, ExperimentalWarning) and "GNOME or KDE" in str(w.message) for w in caught)
+        be, _ = make()
+    assert not [w for w in caught if issubclass(w.category, ExperimentalWarning)]
+    assert not any("experimental" in note for note in be.limitations())

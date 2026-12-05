@@ -329,10 +329,16 @@ class PortalClient:
 
     # -------------------------------------------------------------- properties
     def version(self, interface: str) -> int:
-        """The ``version`` property of a portal interface (0: unavailable / unknown)."""
+        """The ``version`` property of a portal interface (0: the portal does not offer it).
+
+        Raises:
+            BackendError: the portal did not answer (not a :class:`PortalError`). That is
+                no answer to the question: xdg-desktop-portal answers nothing while one of
+                its permission prompts is open (GNOME's "Allow Apps to Take Screenshots?").
+        """
         try:
             (v,) = self.bus.call(PORTAL_PATH, PROPERTIES, "Get", "ss", (interface, "version"), timeout=5.0)
-        except (BackendError, ValueError):
+        except (PortalError, ValueError):
             return 0
         try:
             return int(variant_value(v))

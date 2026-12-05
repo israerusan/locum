@@ -165,8 +165,8 @@ class DesktopBusy(LocumError):
 
 class ExperimentalWarning(UserWarning):
     """Emitted when an experimental component is first used: one that has only
-    been tested against fakes, never against the real system it drives (the SAP
-    GUI Scripting bridge, the Wayland backend). Its API may change in any
+    been tested against fakes, never against the real system it drives (the
+    Java Access Bridge bridge). Its API may change in any
     release; see docs/API.md, "Experimental". Silence it with
     ``warnings.filterwarnings("ignore", category=ExperimentalWarning)``."""
 

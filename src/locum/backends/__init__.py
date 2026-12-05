@@ -4,7 +4,7 @@
 
 1. the ``LOCUM_BACKEND`` environment variable (``mock``, ``x11``, ``wayland``, ``windows``, ``macos``)
 2. the current platform (``win32`` -> windows, ``darwin`` -> macos, otherwise x11;
-   the experimental ``wayland`` backend is never chosen automatically, see
+   the ``wayland`` backend is never chosen automatically, see
    :func:`select_platform_backend`)
 
 Third-party backends can be registered with :func:`register_backend`.
@@ -56,10 +56,11 @@ def select_platform_backend(platform: Optional[str] = None, environ: Optional[Ma
                             jeepney_available: Optional[bool] = None) -> str:
     """The default backend name for ``platform`` (default: this one) and ``environ``.
 
-    The ``wayland`` backend is experimental: it has not been validated on a real
-    GNOME or KDE session, so it is **never chosen automatically** (since 0.3.1).
+    The ``wayland`` backend is opt-in: its input needs a portal that only GNOME
+    and KDE provide and the compositor's approval dialog, and it cannot control
+    windows, so it is **never chosen automatically** (since 0.3.1).
     Opt in with ``LOCUM_BACKEND=wayland``. A Wayland session with XWayland
-    (``$DISPLAY`` set) gets the tested ``x11`` backend, which reaches XWayland
+    (``$DISPLAY`` set) gets the ``x11`` backend, which reaches XWayland
     clients; a Wayland session with no X server also gets ``x11``, which then
     fails with a :class:`~locum.errors.BackendUnavailable` naming the opt-in.
     ``environ`` and ``jeepney_available`` are kept for compatibility.

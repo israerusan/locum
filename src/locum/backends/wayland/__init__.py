@@ -1,4 +1,4 @@
-"""Native Wayland backend (experimental) built on xdg-desktop-portal and AT-SPI.
+"""Native Wayland backend built on xdg-desktop-portal and AT-SPI.
 
 Wayland deliberately gives no client a way to inject input into, read pixels
 of, or move another client's windows. The sanctioned route is the
@@ -25,9 +25,12 @@ Supported portals: xdg-desktop-portal-gnome (GNOME/mutter) and -kde (Plasma)
 implement RemoteDesktop; xdg-desktop-portal-wlr (Sway and other wlroots
 compositors) does not, so there only screenshots work.
 
-Status: written against the portal specification and tested with a fake D-Bus;
-**not yet validated on a real compositor**. ``WaylandBackend.limitations()``
-(shown by ``locum info``) lists what it cannot do or verify.
+Status: tested with a fake D-Bus portal (``tests/test_wayland_backend.py``) and
+on real compositors, GNOME Shell 51 (mutter) and KWin 6.8, by
+``tests/acceptance/test_wayland_live.py`` (docs/TESTING.md, "Wayland on a real
+compositor"). It is never selected automatically: ``LOCUM_BACKEND=wayland``.
+``WaylandBackend.limitations()`` (shown by ``locum info``) lists what it cannot
+do or verify.
 """
 
 from __future__ import annotations

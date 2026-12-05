@@ -17,7 +17,10 @@ def test_platform_support_table_sits_next_to_the_headline():
     assert re.search(r"macOS.*\*\*blocking\*\* real-desktop self-test on the GitHub macOS runner", HEAD)
     assert re.search(r"Windows 10/11.*\*\*blocking\*\* real-desktop self-test", HEAD)
     assert re.search(r"Xvfb.*AT-SPI.*not a full desktop session", HEAD)
-    assert re.search(r"Wayland.*Experimental: input never run on a real compositor", HEAD)
+    # Wayland: what ran (the live suite, on GNOME and KDE) and what did not (a physical screen).
+    assert re.search(r"Wayland.*\*\*verified on real compositors\*\*.*test_wayland_live\.py", HEAD)
+    assert re.search(r"Wayland.*headless sessions.*never by a person at a physical screen", HEAD)
+    assert "never run on a real compositor" not in README and "not yet validated on a real compositor" not in README
 
 
 def test_headline_does_not_claim_equal_support_on_all_platforms():
@@ -28,7 +31,7 @@ def test_headline_does_not_claim_equal_support_on_all_platforms():
 
 def test_limitations_section_states_the_known_gaps():
     section = README.split("## Limitations and known gaps", 1)[1].split("\n## ", 1)[0]
-    for claim in ("pin the exact version", "never run on a real compositor", "verified on one real system (SAP GUI 7.70, SAP ECC)",
+    for claim in ("pin the exact version", "not yet by a\n  person at a physical screen", "verified on one real system (SAP GUI 7.70, SAP ECC)",
                   "image matching and OCR only", "No orchestrator", "refuses network shares",
                   "Anything else is typed unverified", "`(NOT verified)` with the reason", "heavy AI assistance"):
         assert claim in section, claim

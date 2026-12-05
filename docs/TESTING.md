@@ -271,3 +271,113 @@ CI: the `acceptance-self-hosted` job runs them on demand (`workflow_dispatch`)
 on a self-hosted Windows runner labelled `excel` that is logged in to an
 interactive desktop; register the runner yourself. Hosted runners have neither
 Excel nor SAP GUI.
+
+## Wayland on a real compositor
+
+The Wayland backend's unit tests run against a fake D-Bus portal
+(`tests/test_wayland_backend.py`). `tests/acceptance/test_wayland_live.py` runs
+the real thing: locum talks to the session's xdg-desktop-portal, the compositor
+injects the input, and a probe window (`tests/acceptance/wayland_probe.py`, a
+fullscreen GTK 4 Wayland client) writes down every event it receives. A test
+passes only when the client got what locum sent. Screenshots are compared with
+a rectangle of known colour and position that the probe draws.
+
+Run it inside the session you want to check (GNOME or KDE):
+
+```bash
+pip install -e .[wayland,dev]        # plus PyGObject with GTK 4, wl-clipboard
+LOCUM_TEST_WAYLAND=1 python -m pytest tests/acceptance/test_wayland_live.py -v
+```
+
+It takes over the pointer and the keyboard for about fifteen seconds and opens
+one fullscreen window. The approval dialog appears once. On GNOME, select the
+monitor, turn *Allow Remote Interaction* **on** (it is off by default; without
+it the session gets no keyboard and no pointer) and press *Share*. GNOME Shell
+also asks once whether apps may take screenshots.
+
+To run it without touching the desktop you are sitting at, use a headless
+compositor: `tools/wayland_headless.sh gnome` or `tools/wayland_headless.sh kde`
+start GNOME Shell (`--headless --virtual-monitor`) or KWin (`--virtual`) with
+its own D-Bus session, accessibility bus, PipeWire and portal, and run the
+suite in it. `LOCUM_HEADLESS_MONITOR`, `LOCUM_HEADLESS_SCALE` and
+`LOCUM_HEADLESS_LAYOUT` choose the monitor. There,
+`tests/acceptance/wayland_approve.py` answers the approval dialog through AT-SPI
+actions in place of a person.
+
+| Tests | What they prove |
+|---|---|
+| session | the portal grants keyboard and pointer and reports the monitor; the motion scale of every stream is known |
+| screenshots (3) | the image has the layout's size; the probe's rectangle is where it is drawn, to the pixel; a region is cropped in the same coordinates; the portal's file is deleted |
+| pointer (8) | a click lands on the pixel asked for, corners included; a move outside the monitors is clamped; left, middle and right arrive as themselves; wheel notches scroll in the documented direction; a drag keeps the button down |
+| keyboard (22) | every printable ASCII character reaches a focused entry; an uppercase letter is sent with Shift and Shift is released; 16 named keys arrive as the right key; `ctrl+A` arrives as Ctrl+a; a click right after Shift, Ctrl or Alt is a modified click; `release_all` releases what is held |
+| `Desktop` and AT-SPI (7) | the window is listed and active; a button is pressed with its native action, without the mouse; `Element.type` and `set_text` read the text back; `Desktop.type` types, and pastes characters the layout lacks; the clipboard round-trips |
+| restore token | a second session starts without a dialog and its input works |
+
+### What was run
+
+42 tests passed in each of these, on Arch Linux with Python 3.14,
+xdg-desktop-portal 1.22.1 and PipeWire 1.6, on headless sessions:
+
+| Compositor | Portal backend | Monitor |
+|---|---|---|
+| GNOME Shell 51.1 (mutter) | xdg-desktop-portal-gnome 51.0 | 1280x800 at scale 1 |
+| | | 2560x1600 at scale 2 (logical layout mode) |
+| | | 1920x1200 at scale 1.5 |
+| | | 2560x1600 at scale 2, physical layout mode |
+| KWin 6.8.1 | xdg-desktop-portal-kde 6.8.1 | 1280x800 at scale 1 |
+| | | 1280x800 logical at scale 2 |
+
+Checked by hand in addition, on GNOME with two monitors (1280x800 and
+1024x768): the two streams and their positions, a screenshot spanning both, and
+clicks on both monitors, including moves along the top bar from one monitor to
+the other.
+
+Not checked, so do not assume it:
+
+* **A person at a physical screen.** Every run was headless, with virtual
+  monitors and no physical keyboard or mouse, and the approval dialog was
+  answered through AT-SPI. The compositors, portals and Wayland client were the
+  real ones; the hardware was not.
+* Other versions of GNOME, KDE and xdg-desktop-portal.
+* KDE with several monitors, GNOME with monitors of different scales, rotated
+  monitors.
+* Keyboard layouts other than US.
+* Compositors without a RemoteDesktop portal have no input at all
+  (xdg-desktop-portal-hyprland, -wlr). Screenshots, AT-SPI and native element
+  actions were checked by hand on Hyprland 0.56.
+
+### What the real compositors showed
+
+None of these could be seen against the fake portal. The first four are fixed
+in the backend; the last four are how the desktops behave.
+
+* **GNOME, scaled monitor: most of the screen could not be reached.** Mutter
+  divides a stream position by the monitor's scale, and xdg-desktop-portal
+  rejects a position outside the stream's logical size (`Invalid position`),
+  so an absolute move reached only the top-left 1/scale of each axis. The rest
+  is now reached with an absolute move followed by a relative one, which mutter
+  applies 1:1 in this mode.
+* **GNOME: a modifier pressed just before a click arrived after it.** Mutter
+  delivers a keysym a few milliseconds later than a pointer event sent right
+  after it; with no pause, a button reached the application before Shift 15
+  times out of 15. A pointer event now waits 30 ms after the last key event.
+* **GNOME, several monitors: the top bar's barrier stopped the pointer.**
+  Mutter applies GNOME Shell's pointer barriers to an absolute move as to a
+  mouse, so a move along the top of one monitor into the next ended at the
+  edge, and the move after it was wrong too. A move to another monitor now goes
+  through the centre of both.
+* **A portal that did not answer was reported as a portal without input.**
+  While GNOME Shell's screenshot prompt is open, xdg-desktop-portal answers
+  nothing; the timeout was read as "no RemoteDesktop interface" and remembered.
+  It now raises an error that says to look for a prompt.
+* GNOME's approval dialog has *Allow Remote Interaction* off by default.
+* A headless GNOME session has no keyboard and no pointer on its seat until
+  the first virtual event arrives, and applications miss that event. The suite
+  sends one of each before it measures anything. A machine with a keyboard and
+  a mouse attached is not affected.
+* A key press for a character the keyboard layout lacks is dropped by the
+  compositor without an error (mutter logs a warning). `Desktop.type` and
+  `Element.type` paste such characters.
+* KDE's portal saves each screenshot in the Pictures folder and fails with a
+  bare error when that folder does not exist. locum's error now names the
+  folder.

@@ -36,11 +36,17 @@ changelog under **Experimental**, not **Breaking**. Each one emits
 | Component | Why experimental | What would graduate it |
 | --- | --- | --- |
 | `locum.bridges.java` | its CI job drives one small Swing window; no real business application yet | runs against real Swing/AWT applications |
-| Wayland backend (`LOCUM_BACKEND=wayland`) | never run on a real GNOME or KDE compositor; never chosen automatically | a verified run on GNOME and KDE, written up in docs/TESTING.md |
 
 `locum.bridges.sap` graduated in 0.7.0, after its acceptance suite
 (`tests/acceptance/test_sap_bridge_live.py`) passed against a real SAP GUI. It
 is public API from that release on.
+
+The Wayland backend (`LOCUM_BACKEND=wayland`) graduated in 0.8.0, after its live suite
+(`tests/acceptance/test_wayland_live.py`) passed on GNOME Shell 51 and KWin 6.8
+(docs/TESTING.md, "Wayland on a real compositor"). It no longer emits
+`ExperimentalWarning`. It is still never chosen automatically, and like every
+backend its module (`locum.backends.wayland`) is internal: what is public is
+the backend name and the behaviour of `Desktop` on it.
 
 `tests/data/public_api.txt` still lists the experimental modules, under a
 header marked *experimental*, so a change to them still shows up in review.

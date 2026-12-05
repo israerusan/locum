@@ -15,7 +15,7 @@ import urllib.request
 import weakref
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
-from ...errors import BackendError, NotSupported, warn_experimental
+from ...errors import BackendError, NotSupported
 from ...types import Monitor, MouseButton, Point, Rect, WindowInfo
 from ..base import (
     CAP_ACCESSIBILITY,
@@ -41,6 +41,12 @@ EVDEV_BUTTONS: Dict[MouseButton, int] = {
     MouseButton.X1: BTN_SIDE,  # "back", X11 button 8
     MouseButton.X2: BTN_EXTRA,  # "forward", X11 button 9
 }
+
+#: Seconds a pointer event waits after the last key event. Mutter delivers a keysym event a
+#: few milliseconds later than a pointer event sent right after it (measured on GNOME 51: a
+#: button pressed less than 5 ms after Shift reached the application *before* Shift), which
+#: would turn ctrl+click into a plain click.
+KEY_SETTLE = 0.03
 
 _NO_WINDOW_CONTROL = (
     "The Wayland backend cannot {what}: Wayland compositors do not let one application control "
@@ -185,7 +191,7 @@ def _cleanup(state: Dict[str, Any]) -> None:
 
 
 class WaylandBackend(_AtspiLoaderMixin, Backend):
-    """Native Wayland backend over xdg-desktop-portal (experimental).
+    """Native Wayland backend over xdg-desktop-portal.
 
     * **Input**: one ``org.freedesktop.portal.RemoteDesktop`` session with a
       ``ScreenCast`` monitor selection on it (absolute pointer motion is only
@@ -200,15 +206,21 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
       moving, resizing, minimizing and closing windows do not exist on Wayland
       and raise :class:`~locum.errors.NotSupported`.
 
-    Coordinates are the compositor's *logical* layout (what the ScreenCast
-    streams report): screenshots are scaled to it, so screenshot pixels and
-    pointer coordinates agree, also on HiDPI monitors. Pointer offsets sent to
-    the portal are converted per stream: GNOME (mutter) with scaled stage views
-    (fractional scaling, ``scale-monitor-framebuffer``) reads them in physical
-    pixels (``layout.x + stream_x / scale``), so they are multiplied by the
-    monitor's scale, read from mutter's ``DisplayConfig`` or, if that is not
-    readable, from one screenshot. When the scale cannot be determined, absolute
-    moves raise :class:`~locum.errors.NotSupported` instead of missing.
+    Coordinates are the layout the ScreenCast streams report (logical pixels on
+    GNOME, the outputs' native pixels on KDE): screenshots are scaled to it, so
+    screenshot pixels and pointer coordinates agree, also on HiDPI monitors.
+    Pointer positions sent to the portal are converted per stream. GNOME
+    (mutter) with scaled stage views (the default; fractional scaling) divides
+    them by the monitor's scale, so they are multiplied by it; the scale is read
+    from mutter's ``DisplayConfig`` or, if that is not readable, from one
+    screenshot. xdg-desktop-portal in turn rejects a position outside the
+    stream's logical size, so the part of a scaled monitor beyond it is reached
+    with an absolute move followed by a relative one. When the scale cannot be
+    determined, absolute moves raise :class:`~locum.errors.NotSupported`
+    instead of missing.
+
+    Checked on GNOME Shell 51 and KWin 6.8 (headless, virtual monitors) by
+    ``tests/acceptance/test_wayland_live.py``; see docs/TESTING.md.
 
     Args:
         bus: a :class:`~locum.backends.wayland._portal.PortalBus` (default: a
@@ -248,7 +260,6 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
         approval_timeout: float = 180.0,
         clipboard_tool: Optional[str] = None,
     ) -> None:
-        warn_experimental("The Wayland backend", "a real GNOME or KDE compositor")
         owns_bus = bus is None
         if bus is None:
             bus = P.JeepneyBus()
@@ -271,6 +282,8 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
         self._scales: Optional[Dict[int, Optional[float]]] = None  # node id -> motion scale
         self._devices = 0
         self._pos: Optional[Point] = None
+        self._last_key = 0.0  # time.monotonic() of the last key event sent
+        self._mutter = False  # the compositor is mutter (GNOME): known once the motion scales are
         self._versions: Dict[str, int] = {}
         self._available_devices: Optional[int] = None
         self._image_layout: Optional[Rect] = None  # remote_desktop=False: the last screenshot's size
@@ -306,9 +319,20 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
     def session_handle(self) -> Optional[str]:
         return self._state["session"]
 
-    def _version(self, interface: str) -> int:
+    def _version(self, interface: str, *, strict: bool = False) -> int:
+        """The portal interface's version (0: not offered). When the portal does not answer,
+        nothing is remembered and 0 is returned, or :class:`BackendError` raised if ``strict``."""
         if interface not in self._versions:
-            self._versions[interface] = self._portal.version(interface)
+            try:
+                self._versions[interface] = self._portal.version(interface)
+            except BackendError as exc:
+                if strict:
+                    raise BackendError(
+                        f"xdg-desktop-portal did not answer ({exc}). It answers nothing while one of its "
+                        "permission prompts is open: look for a prompt on the screen (GNOME asks once whether "
+                        "apps may take screenshots) and answer it."
+                    ) from exc
+                return 0
         return self._versions[interface]
 
     def _input_session(self) -> bool:
@@ -359,7 +383,7 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
                     return self._state["session"]
             if not self._remote_desktop:
                 raise NotSupported("This Wayland backend was created with remote_desktop=False (no input session)")
-            rd_version = self._version(P.REMOTE_DESKTOP)
+            rd_version = self._version(P.REMOTE_DESKTOP, strict=True)
             if rd_version <= 0:
                 raise NotSupported(
                     "xdg-desktop-portal offers no RemoteDesktop interface here: no input injection is possible. "
@@ -461,7 +485,8 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
     def limitations(self) -> List[str]:
         """What this backend cannot do or verify (shown by ``locum info``)."""
         notes = [
-            "experimental: not yet validated on a real compositor",
+            "checked on GNOME (mutter) and KDE (KWin) only, on headless sessions with virtual monitors "
+            "(docs/TESTING.md); never selected automatically",
             "windows can be listed (AT-SPI) but not activated, moved, resized, minimized or closed",
             "no window geometry or stacking order: input bound to a window is refused when its "
             "destination cannot be verified",
@@ -470,7 +495,10 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
             "kill hotkey (X11/XWayland) only sees keys while an XWayland window has focus; stop with "
             "Ctrl+C in the terminal, abort(), or by ending the screen sharing in the compositor (its "
             "remote-desktop indicator), which closes the portal session",
-            "typing is limited to characters on the active keyboard layout (others need clipboard mode)",
+            "a key press for a character the active keyboard layout lacks is dropped by the compositor "
+            "without an error; Desktop.type and Element.type paste such characters (needs wl-clipboard)",
+            "GNOME: a session without a physical keyboard or mouse (headless) drops the first key press and "
+            "the first pointer move after the session starts; send one of each first",
         ]
         if not self._screen_coords:
             notes.append("AT-SPI element bounds are hidden (toolkits report window-relative extents on "
@@ -516,6 +544,17 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
             self._poll_closed()
             raise BackendError(f"RemoteDesktop.{method} failed: {exc}") from exc
 
+    def _notify_key(self, keysym: int, state: int) -> None:
+        self._notify("NotifyKeyboardKeysym", "oa{sv}iu", (int(keysym), state))
+        self._last_key = time.monotonic()
+
+    def _notify_pointer(self, method: str, signature: str, args: Tuple[Any, ...]) -> None:
+        """A pointer notification, never sooner than :data:`KEY_SETTLE` after a key event."""
+        wait = self._last_key + KEY_SETTLE - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        self._notify(method, signature, args)
+
     def _stream_for(self, x: int, y: int) -> Tuple[_Stream, int, int]:
         streams = [s for s in self._streams if s.rect is not None]
         if not streams:
@@ -555,6 +594,7 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
         # coordinates to layout.x + stream_x / scale: it wants physical pixels. Other portals
         # (KDE, ...) and mutter's "physical" layout mode take the coordinates as given.
         state = self._mutter_display_state()
+        self._mutter = state is not _NOT_MUTTER
         if state is _NOT_MUTTER:
             return {s.node_id: 1.0 for s in streams}
         if state is not None:
@@ -638,10 +678,45 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
                     "land in the wrong place. Share a single monitor, or use a session where "
                     "org.gnome.Mutter.DisplayConfig is readable."
                 )
-            r = s.rect
-            self._notify("NotifyPointerMotionAbsolute", "oa{sv}udd",
-                         (s.node_id, float(cx - r.left) * scale, float(cy - r.top) * scale))  # type: ignore[union-attr]
+            for via, vx, vy in self._detour(s, scales):
+                self._move_in_stream(via, vx, vy, scales[via.node_id])  # type: ignore[arg-type]
+            self._move_in_stream(s, cx, cy, scale)
             self._pos = Point(cx, cy)
+
+    def _move_in_stream(self, s: _Stream, x: int, y: int, scale: float) -> None:
+        """Put the pointer on logical position ``(x, y)``, which is inside stream ``s``."""
+        r = s.rect
+        ox, oy = x - r.left, y - r.top  # type: ignore[union-attr]
+        # scale != 1 (mutter, scaled stage views): mutter divides the stream position by
+        # the scale, but xdg-desktop-portal (1.20 and later) rejects a position outside the
+        # stream's *logical* size ("Invalid position"), so only the top-left 1/scale of each
+        # axis can be reached with an absolute move. The rest is reached from the nearest
+        # such point with a relative move, which mutter applies 1:1 in logical pixels,
+        # without acceleration, in this mode.
+        ax = min(ox, int((r.width - 1) / scale))  # type: ignore[union-attr]
+        ay = min(oy, int((r.height - 1) / scale))  # type: ignore[union-attr]
+        self._notify_pointer("NotifyPointerMotionAbsolute", "oa{sv}udd",
+                             (s.node_id, float(ax) * scale, float(ay) * scale))
+        if (ax, ay) != (ox, oy):
+            self._notify_pointer("NotifyPointerMotion", "oa{sv}dd", (float(ox - ax), float(oy - ay)))
+
+    def _detour(self, target: _Stream, scales: Dict[int, Optional[float]]) -> List[Tuple[_Stream, int, int]]:
+        """Points to pass through on the way to another monitor (GNOME only).
+
+        Mutter applies GNOME Shell's pointer barriers to an absolute move as it does to a
+        mouse: a move whose straight path crosses one ends *at* the barrier. The top bar
+        has one where it meets the next monitor, so a move from the top of one monitor to
+        the top of its neighbour would stop at the edge. Going through the centre of each
+        monitor crosses the edge well away from the bar.
+        """
+        streams = [s for s in self._streams if s.rect is not None and scales.get(s.node_id)]
+        if not self._mutter or len(streams) < 2:
+            return []
+        pos = self._pos
+        source = next((s for s in streams if pos is not None and s.rect.contains(pos)), None)  # type: ignore[union-attr]
+        if source is target:
+            return []
+        return [(s, s.rect.center.x, s.rect.center.y) for s in (source, target) if s is not None]  # type: ignore[union-attr]
 
     def _button(self, button: Any) -> int:
         return EVDEV_BUTTONS[MouseButton.coerce(button)]
@@ -650,14 +725,14 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
         btn = self._button(button)
         self._check()
         with self._input(P.DEVICE_POINTER, "pointer"):
-            self._notify("NotifyPointerButton", "oa{sv}iu", (btn, P.STATE_PRESSED))
+            self._notify_pointer("NotifyPointerButton", "oa{sv}iu", (btn, P.STATE_PRESSED))
             self._state["buttons"][btn] = None
 
     def mouse_up(self, button: MouseButton = MouseButton.LEFT) -> None:
         btn = self._button(button)
         self._check()
         with self._input(P.DEVICE_POINTER, "pointer"):
-            self._notify("NotifyPointerButton", "oa{sv}iu", (btn, P.STATE_RELEASED))
+            self._notify_pointer("NotifyPointerButton", "oa{sv}iu", (btn, P.STATE_RELEASED))
             self._state["buttons"].pop(btn, None)
 
     def scroll(self, dx: int = 0, dy: int = 0) -> None:
@@ -670,9 +745,9 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
         self._check()
         with self._input(P.DEVICE_POINTER, "pointer"):
             if dy:
-                self._notify("NotifyPointerAxisDiscrete", "oa{sv}ui", (P.AXIS_VERTICAL, -dy))
+                self._notify_pointer("NotifyPointerAxisDiscrete", "oa{sv}ui", (P.AXIS_VERTICAL, -dy))
             if dx:
-                self._notify("NotifyPointerAxisDiscrete", "oa{sv}ui", (P.AXIS_HORIZONTAL, dx))
+                self._notify_pointer("NotifyPointerAxisDiscrete", "oa{sv}ui", (P.AXIS_HORIZONTAL, dx))
 
     def _keysym(self, key: str) -> int:
         """Keysym for ``key``. Inside a shortcut (Ctrl/Alt/Super held) a letter uses its
@@ -690,7 +765,7 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
         if keysym is None:
             keysym = self._keysym(key)  # ValueError before any session is opened
         with self._input(P.DEVICE_KEYBOARD, "keyboard"):
-            self._notify("NotifyKeyboardKeysym", "oa{sv}iu", (int(keysym), P.STATE_PRESSED))
+            self._notify_key(keysym, P.STATE_PRESSED)
             self._state["keys"][key] = keysym
 
     def key_up(self, key: str) -> None:
@@ -699,7 +774,7 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
         if keysym is None:
             keysym = self._keysym(key)
         with self._input(P.DEVICE_KEYBOARD, "keyboard"):
-            self._notify("NotifyKeyboardKeysym", "oa{sv}iu", (int(keysym), P.STATE_RELEASED))
+            self._notify_key(keysym, P.STATE_RELEASED)
             self._state["keys"].pop(key, None)
 
     def release_all(self) -> None:
@@ -711,13 +786,13 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
             first: Optional[BaseException] = None
             for btn in reversed(list(self._state["buttons"])):
                 try:
-                    self._notify("NotifyPointerButton", "oa{sv}iu", (btn, P.STATE_RELEASED))
+                    self._notify_pointer("NotifyPointerButton", "oa{sv}iu", (btn, P.STATE_RELEASED))
                     self._state["buttons"].pop(btn, None)
                 except BackendError as exc:
                     first = first or exc
             for key, keysym in reversed(list(self._state["keys"].items())):
                 try:
-                    self._notify("NotifyKeyboardKeysym", "oa{sv}iu", (int(keysym), P.STATE_RELEASED))
+                    self._notify_key(keysym, P.STATE_RELEASED)
                     self._state["keys"].pop(key, None)
                 except BackendError as exc:
                     first = first or exc
@@ -753,12 +828,22 @@ class WaylandBackend(_AtspiLoaderMixin, Backend):
         """
         from PIL import Image
 
-        if self._version(P.SCREENSHOT) <= 0:
+        if self._version(P.SCREENSHOT, strict=True) <= 0:
             raise NotSupported("xdg-desktop-portal offers no Screenshot interface here")
         started = time.time()
-        res = self._portal.request(P.SCREENSHOT, "Screenshot", "sa{sv}", ("",),
-                                   {"interactive": ("b", False), "modal": ("b", False)},
-                                   timeout=self._approval_timeout)
+        try:
+            res = self._portal.request(P.SCREENSHOT, "Screenshot", "sa{sv}", ("",),
+                                       {"interactive": ("b", False), "modal": ("b", False)},
+                                       timeout=self._approval_timeout)
+        except P.PermissionDenied:
+            raise
+        except BackendError as exc:
+            pictures = _xdg_pictures_dir()
+            if not os.path.isdir(pictures):
+                # xdg-desktop-portal-kde saves the image there and fails when it cannot.
+                raise BackendError(f"{exc}. The Pictures folder {pictures!r} does not exist; KDE's portal "
+                                   "saves the screenshot in it: create it.") from exc
+            raise
         uri = res.get("uri")
         if not isinstance(uri, str) or not uri:
             raise BackendError("The Screenshot portal returned no image")

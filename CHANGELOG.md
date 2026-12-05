@@ -12,6 +12,59 @@ The rules apply from 0.3.0 on.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
+
+The Wayland backend was run on real compositors for the first time, GNOME Shell
+51 and KWin 6.8, and is no longer experimental.
+
+### Changed
+
+- **The Wayland backend is verified on GNOME and KDE.** The new live suite
+  `tests/acceptance/test_wayland_live.py` (42 tests, opt-in with
+  `LOCUM_TEST_WAYLAND=1`) passed on GNOME Shell 51.1 at scale 1, 1.5 and 2
+  (logical and physical layout modes) and on KWin 6.8.1 at scale 1 and 2. A
+  real Wayland client records the keys, buttons, wheel notches and pointer
+  positions the compositor delivers, and screenshots are compared with what
+  that client draws. The backend no longer emits `ExperimentalWarning`, and the
+  README and the docs no longer say its input never ran on a real compositor.
+  It is still selected only with `LOCUM_BACKEND=wayland`. The runs were on
+  headless sessions with virtual monitors, with the approval dialog answered
+  through AT-SPI; nobody has yet run the suite at a physical GNOME or KDE
+  screen. docs/TESTING.md, "Wayland on a real compositor", lists what was run
+  and what was not.
+- `tools/wayland_headless.sh gnome|kde [command]` runs a command (by default
+  the live suite) in a private headless GNOME Shell or KWin session.
+
+### Fixed
+
+All four were found by those runs; the fake D-Bus portal could not show them.
+
+- **Wayland, GNOME with a scaled monitor: the pointer could not reach most of
+  the screen.** A move beyond the top-left 1/scale of each axis failed with
+  `RemoteDesktop.NotifyPointerMotionAbsolute failed: ... Invalid position`:
+  mutter divides the position by the scale, and xdg-desktop-portal rejects a
+  position outside the monitor's logical size. Such a point is now reached with
+  an absolute move to the nearest accepted position and a relative move from
+  there.
+- **Wayland, GNOME: shift+click could arrive as a plain click.** A mouse button
+  sent right after a key reached the application before the key. A pointer
+  event now waits 30 ms after the last key event.
+- **Wayland, GNOME with several monitors: a move into the next monitor along
+  the top bar stopped at the monitor's edge**, at GNOME Shell's pointer
+  barrier, and the next move was misplaced as well. A move to another monitor
+  now goes through the centre of both monitors.
+- **Wayland: "xdg-desktop-portal offers no RemoteDesktop interface" although it
+  does.** When the portal did not answer in time (it answers nothing while
+  GNOME Shell's "Allow Apps to Take Screenshots?" prompt is open), the backend
+  concluded the interface was missing and kept that conclusion. It now raises
+  a `BackendError` that says the portal did not answer and to look for a
+  prompt, and asks again on the next call.
+- Wayland, KDE: a failed screenshot now names the missing Pictures folder,
+  where KDE's portal saves the image.
+- `tests/acceptance/conftest.py` skipped every test in the directory on Linux
+  as "Windows-only", because it looked at the keyword `acceptance` (the
+  directory's name) instead of the marker.
+
 ## [0.7.0] - 2026-12-04
 
 The SAP GUI bridge was run against a real SAP GUI for the first time, and is no
@@ -1095,7 +1148,8 @@ Check it on your machine: `python -m locum.selftest` (opens its own Notepad tab,
 [0.1.2]: https://github.com/israerusan/locum/releases/tag/v0.1.2
 [0.1.1]: https://github.com/israerusan/locum/releases/tag/v0.1.1
 [0.1.0]: https://github.com/israerusan/locum/releases/tag/v0.1.0
-[Unreleased]: https://github.com/israerusan/locum/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/israerusan/locum/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/israerusan/locum/releases/tag/v0.8.0
 [0.7.0]: https://github.com/israerusan/locum/releases/tag/v0.7.0
 [0.6.0]: https://github.com/israerusan/locum/releases/tag/v0.6.0
 [0.5.0]: https://github.com/israerusan/locum/releases/tag/v0.5.0

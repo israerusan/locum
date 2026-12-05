@@ -4,9 +4,10 @@
 mouse/keyboard input, screenshots and template matching, accessibility
 selectors, RPA robots, and LLM-agent control. Every push runs a real-desktop
 self-test on Windows, macOS and Linux/X11, and a failure fails the build (see
-below). Native Wayland support (through xdg-desktop-portal) is **experimental**:
-its input has not yet run on a real compositor (capture and AT-SPI were checked
-on Hyprland). Changes are in
+below). Native Wayland support (through xdg-desktop-portal) is opt-in: it
+passes a live test suite on GNOME and KDE, run by hand on headless sessions, and
+has no input on compositors without a RemoteDesktop portal (Hyprland, Sway).
+Changes are in
 [CHANGELOG.md](CHANGELOG.md); the stability promise is in [docs/API.md](docs/API.md).
 
 | Platform | Backend | How it is tested today |
@@ -14,7 +15,7 @@ on Hyprland). Changes are in
 | Windows 10/11 | SendInput + **UI Automation** | unit tests; **blocking** real-desktop self-test and focus-steal tests on the GitHub Windows runner on every push; validated on a real Windows 11 machine |
 | macOS 12+ | Quartz events + **AX API** | unit tests; **blocking** real-desktop self-test on the GitHub macOS runner (Quartz, AX, TextEdit); passed on a real Apple Silicon Mac (0.1.1) |
 | Linux (X11 / XWayland) | XTEST + **AT-SPI** | unit tests plus X11 tests under Xvfb; **blocking** self-test on Xvfb + openbox with a real D-Bus/AT-SPI registry and a GTK editor (not a full desktop session) |
-| Linux (Wayland) | xdg-desktop-portal + **AT-SPI** | unit tests against a fake D-Bus portal; screenshots, AT-SPI tree and native element actions checked by hand on Hyprland 0.56 (its portal has no RemoteDesktop, so no input there). **Experimental: input never run on a real compositor**; opt-in only (`LOCUM_BACKEND=wayland`) |
+| Linux (Wayland) | xdg-desktop-portal + **AT-SPI** | unit tests against a fake D-Bus portal; **verified on real compositors**, GNOME Shell 51 (mutter) and KWin 6.8, with the live suite `tests/acceptance/test_wayland_live.py`: a real Wayland client records the input, screenshots are compared pixel by pixel; run by hand on headless sessions with virtual monitors (CI has no Wayland compositor), never by a person at a physical screen. Capture and AT-SPI also checked by hand on Hyprland 0.56 (its portal has no RemoteDesktop, so no input there); opt-in only (`LOCUM_BACKEND=wayland`) |
 | Java Swing/AWT (`locum.bridges.java`) | Java Access Bridge | **blocking** CI job driving a real Swing window through a Temurin JDK; **experimental** (one test window, no business application) |
 | SAP GUI (`locum.bridges.sap`) | SAP GUI Scripting (COM) | unit tests against a fake COM object graph; **verified against a real SAP GUI** (7.70, an SAP ECC production system) with the read-only acceptance suite `tests/acceptance/test_sap_bridge_live.py`, run by hand (CI has no SAP) |
 | Citrix / RDP / Horizon (`locum.bridges.remote`) | pixels: image matching + OCR in the session window | unit tests only; no accessibility tree, so no selectors, and no real remote session in CI |
@@ -500,8 +501,9 @@ Read this before you depend on locum.
   machine plus blocking CI). macOS has passed on a real Apple Silicon Mac and
   passes blocking CI on hosted runners. Linux CI is Xvfb + openbox + AT-SPI:
   real X11 and accessibility, but not a full GNOME/KDE session. Wayland is
-  opt-in (`LOCUM_BACKEND=wayland`); its capture and AT-SPI were checked by hand
-  on Hyprland, but its input has never run on a real compositor. SAP
+  opt-in (`LOCUM_BACKEND=wayland`); it passes its live suite on GNOME Shell 51
+  and KWin 6.8, run by hand on headless sessions (not in CI, and not yet by a
+  person at a physical screen), and has no input on Hyprland or Sway. SAP
   is verified on one real system (SAP GUI 7.70, SAP ECC), not in CI. Java runs a real Swing test window,
   not a business app. Citrix/RDP is image matching and OCR only. Treat
   everything outside Windows, macOS, X11 and SAP GUI as unproven until you have tested
@@ -563,10 +565,10 @@ backend uses.
 | Windows 10/11 | SendInput (Unicode, DPI-aware, multi-monitor) | mss / GDI | Win32 | **UI Automation** (comtypes) | run as the same integrity level as the target app (UAC); text locum puts on the clipboard is kept out of Clipboard History (Win+V) and cloud sync (`WindowsBackend(clipboard_history=True)` allows it) |
 | macOS 12+ | Quartz events | Quartz (Retina-aware) | Quartz / AppKit | **AX API** | needs Accessibility + Screen Recording permission |
 | Linux X11 | XTEST (Unicode via spare keycodes) | mss / XGetImage | EWMH | **AT-SPI** (PyGObject) | native X11 clipboard (xclip/xsel optional) |
-| Linux Wayland (experimental) | RemoteDesktop portal (keysyms on the active layout; absolute pointer per ScreenCast stream) | Screenshot portal (slow; may prompt) | list only (AT-SPI): no activate/move/close | **AT-SPI** (element bounds hidden by default) | `pip install locum[wayland]`, `LOCUM_BACKEND=wayland`; GNOME/KDE portals for input (Hyprland/wlroots portals: capture and AT-SPI only); input not yet validated on a real compositor |
+| Linux Wayland (opt-in) | RemoteDesktop portal (keysyms on the active layout; absolute pointer per ScreenCast stream) | Screenshot portal (slow; may prompt) | list only (AT-SPI): no activate/move/close | **AT-SPI** (element bounds hidden by default) | `pip install locum[wayland]`, `LOCUM_BACKEND=wayland`; GNOME/KDE portals for input (Hyprland/wlroots portals: capture and AT-SPI only); verified on GNOME Shell 51 and KWin 6.8 |
 | Any (tests, CI, evals) | `MockBackend` / `DemoBackend` | ✓ | ✓ | ✓ | deterministic, no display |
 
-**Wayland (experimental):** Wayland deliberately prevents applications from
+**Wayland (opt-in):** Wayland deliberately prevents applications from
 injecting input into, or capturing, other applications. The sanctioned route
 is xdg-desktop-portal. With `pip install locum[wayland]` and
 `LOCUM_BACKEND=wayland`, locum uses three portal channels:
@@ -574,10 +576,22 @@ RemoteDesktop + ScreenCast for keyboard and pointer (the compositor asks for
 approval once; the restore token is kept in
 `$XDG_STATE_HOME/locum/wayland-portal.json`), the Screenshot portal for capture
 (it may ask for permission and is much slower than X11), and AT-SPI for
-windows and elements. It has never been run on a real GNOME or KDE session,
-so it is never picked automatically: only `LOCUM_BACKEND=wayland` selects it,
-and it emits an `ExperimentalWarning`. Every Linux session, Wayland included,
-gets the tested `x11` backend, which reaches XWayland clients.
+windows and elements. It is never picked automatically: only
+`LOCUM_BACKEND=wayland` selects it. Every other Linux session, Wayland
+included, gets the `x11` backend, which reaches XWayland clients.
+
+It was verified on GNOME Shell 51 (mutter) and KWin 6.8 with
+`tests/acceptance/test_wayland_live.py`: keys, buttons, wheel, drags, absolute
+pointer positions, screenshots, the clipboard, AT-SPI actions and the restore
+token, at scale 1, 1.5 and 2. Those runs were on headless sessions with virtual
+monitors, with the approval dialog answered through AT-SPI; nobody has yet run
+the suite sitting at a physical GNOME or KDE screen. docs/TESTING.md,
+"Wayland on a real compositor", has the details and what is still unchecked.
+
+On GNOME the approval dialog has an *Allow Remote Interaction* switch that is
+**off** by default: turn it on, or the session is granted no keyboard and no
+pointer. GNOME Shell also asks once whether apps may take screenshots; while
+that prompt is open the portal answers nothing else.
 
 What Wayland does not allow is refused, not faked:
 
@@ -600,16 +614,28 @@ What Wayland does not allow is refused, not faked:
   file (usually `~/Pictures/Screenshots`); locum deletes that file after
   reading it, but only a file in the Pictures or temporary directory written by
   that request (`keep_screenshots=True` keeps them);
-* pointer positions are converted to each monitor's scale (GNOME with
-  fractional scaling reads them in physical pixels); when the scale cannot be
-  determined, absolute moves are refused rather than misplaced;
-* typing is limited to characters on the active keyboard layout; others are
-  pasted when wl-clipboard is installed.
+* pointer positions are converted to each monitor's scale (GNOME divides them
+  by it, and the portal rejects positions beyond the monitor's logical size, so
+  the far part of a scaled monitor is reached with an absolute move followed by
+  a relative one); when the scale cannot be determined, absolute moves are
+  refused rather than misplaced;
+* GNOME Shell's pointer barriers stop the pointer as they stop a mouse. A move
+  to another monitor therefore goes through the centre of both monitors, away
+  from the top bar's barrier;
+* typing is limited to characters on the active keyboard layout: the
+  compositor drops a key press for any other character without an error.
+  `Desktop.type` and `Element.type` paste those when wl-clipboard is installed;
+* a session without a physical keyboard or mouse (headless GNOME) only adds
+  them to the seat when the first key or pointer event arrives, and
+  applications miss that event: send a throwaway one first;
+* on KDE the portal saves each screenshot in the Pictures folder and fails if
+  that folder does not exist.
 
 GNOME and KDE implement the needed portals. xdg-desktop-portal-wlr (Sway and
 other wlroots compositors) has no RemoteDesktop, so only screenshots work
-there. `locum info` lists these limitations. For full-desktop automation, an
-X11 session ("GNOME on Xorg") remains the tested path.
+there. `locum info` lists these limitations. For automation that must move,
+activate or close windows, an X11 session ("GNOME on Xorg") remains the path
+to use.
 
 ## Safety notes for LLM control
 

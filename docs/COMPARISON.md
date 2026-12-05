@@ -97,11 +97,12 @@ LLM control. It is **not** a replacement for the UiPath platform as a whole.
   with Task Scheduler, cron or CI. For a fleet, put a real queue (a database, a
   message broker) in front of several locum workers. If central orchestration
   is the requirement, UiPath is the right tool.
-* Native Wayland: an experimental portal-based backend (input and capture via
-  xdg-desktop-portal, AT-SPI for elements, no window control). It has not yet
-  been validated on a real compositor, so it is never selected automatically
-  (`LOCUM_BACKEND=wayland` opts in). XWayland apps and X11 sessions are the
-  tested path.
+* Native Wayland: a portal-based backend (input and capture via
+  xdg-desktop-portal, AT-SPI for elements, no window control). Input needs
+  GNOME or KDE; it is verified on GNOME Shell 51 and KWin 6.8 (headless
+  sessions, see docs/TESTING.md) and never selected automatically
+  (`LOCUM_BACKEND=wayland` opts in). Windows cannot be moved, activated or
+  closed there, so X11 sessions remain the path for full-desktop automation.
 * SAP GUI Scripting, Java Access Bridge and an image-only remote-session
   helper (`locum.bridges`, since 0.3). The SAP bridge is verified against a
   real SAP GUI (7.70, SAP ECC) with a read-only acceptance suite, run by hand. The

@@ -39,13 +39,15 @@ def pytest_configure(config):
 
 def pytest_collection_modifyitems(config, items):
     for item in items:
-        if "acceptance" not in item.keywords:
+        # The marker, not the keyword: every test in this directory has the keyword
+        # "acceptance" (the package name), also the Wayland tests, which are not Windows-only.
+        if item.get_closest_marker("acceptance") is None:
             continue
         if sys.platform != "win32":
             item.add_marker(pytest.mark.skip(reason="Windows-only acceptance scenario"))
         elif not ACCEPTANCE:
             item.add_marker(pytest.mark.skip(reason="set LOCUM_ACCEPTANCE=1 to drive real applications"))
-        elif "sap" in item.keywords and not SAP:
+        elif item.get_closest_marker("sap") is not None and not SAP:
             item.add_marker(pytest.mark.skip(reason="set LOCUM_ACCEPTANCE_SAP=1 to run the SAP GUI scenario"))
 
 
